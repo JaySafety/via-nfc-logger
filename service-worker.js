@@ -1,5 +1,5 @@
 // Basic offline cache for app shell
-const CACHE = 'via-nfc-cache-v1';
+const CACHE = 'via-nfc-cache-v3'; // <--- bump this to force update
 const ASSETS = [
   './',
   './index.html',
@@ -24,8 +24,6 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin === location.origin) {
-    e.respondWith(
-      caches.match(e.request).then(resp => resp || fetch(e.request))
-    );
+    e.respondWith(caches.match(e.request).then(resp => resp || fetch(e.request)));
   }
 });
