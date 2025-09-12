@@ -44,6 +44,23 @@ function loadSettings() {
   } catch { return defaults; }
 }
 function saveSettings(obj) { localStorage.setItem(KEYS.SETTINGS, JSON.stringify(obj)); }
+// --- Tag Names (UID -> Friendly Name) ---
+const KEYS = {
+  SCANS: 'nfc_scans_v1',
+  SETTINGS: 'nfc_settings_v1',
+  NAMES: 'nfc_names_v1'           // <--- add this key
+};
+
+function loadNames() {
+  try { return JSON.parse(localStorage.getItem(KEYS.NAMES) || '{}'); } catch { return {}; }
+}
+function saveNames(map) { localStorage.setItem(KEYS.NAMES, JSON.stringify(map)); }
+function getName(uid) { return loadNames()[uid] || ''; }
+function setName(uid, name) {
+  const map = loadNames();
+  if (name) map[uid] = name; else delete map[uid];
+  saveNames(map);
+}
 
 // ===== Date helpers =====
 function toLocalISO(d) {
@@ -95,13 +112,24 @@ function renderToday() {
     const dt = new Date(s.ts);
     const date = dt.toLocaleDateString();
     const time = dt.toLocaleTimeString();
-    const name = s.locationName ? ` (${s.locationName})` : '';
-    li.textContent = `${s.tagId}${name} — ${date} ${time}`;
+
+    const friendly = getName(s.tagId);
+    const label = friendly ? `${friendly} (${s.tagId})` : s.tagId; // show both
+
+    li.textContent = `${label} — ${date} ${time}`;
+    li.dataset.uid = s.tagId;
+    li.title = 'Tap to rename this tag';
+    li.addEventListener('click', () => {
+      const current = getName(s.tagId);
+      const name = prompt(`Name for ${s.tagId}`, current || '');
+      if (name !== null) { setName(s.tagId, name.trim()); renderToday(); }
+    });
+
     scanList.appendChild(li);
   }
   todayStats.textContent = scans.length ? `${scans.length} scan(s) today` : 'No scans yet today.';
 }
-renderToday();
+
 
 // ===== NFC scan =====
 async function startScan() {
@@ -181,6 +209,22 @@ shareBtn.addEventListener('click', async () => {
       console.warn('Share cancelled or failed', e);
     }
   } else {
+    function scansToCSV(scans) {
+  const header = ['Tag ID', 'Name', 'Date', 'Time', 'ISO Timestamp']; // added Name
+  const rows = scans.map(s => {
+    const d = new Date(s.ts);
+    return [
+      s.tagId,
+      getName(s.tagId) || '',
+      d.toLocaleDateString(),
+      d.toLocaleTimeString(),
+      toLocalISO(d).replace('T', ' ')
+    ];
+  });
+  const lines = [header, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
+  return lines.join('\r\n');
+}
+
     // Fallback: download + mailto
     downloadBlob(blob, filename);
     const s = loadSettings();
