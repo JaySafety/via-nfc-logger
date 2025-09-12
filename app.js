@@ -1,7 +1,6 @@
-/* VIA NFC Logger - v0 demo (PWA)
- * - All data is stored locally (localStorage).
- * - Web NFC requires Chrome on Android + HTTPS/localhost + user gesture.  https://developer.chrome.com/docs/capabilities/nfc
- * - Web Share API lets us share CSV files to Gmail/WhatsApp.  https://developer.mozilla.org/en-US/docs/Web/API/Web_Share_API
+/* VIA NFC Logger - v0.2 (PWA) - UID Names & Rename Panel
+ * - All data stays on device (localStorage).
+ * - Web NFC requires Chrome on Android + HTTPS/localhost + user gesture.
  */
 
 // ===== PWA install prompt handling =====
@@ -10,20 +9,21 @@ const installBtn = document.getElementById('installBtn');
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredPrompt = e;
-  installBtn.classList.remove('hidden');
+  installBtn?.classList.remove('hidden');
 });
 installBtn?.addEventListener('click', async () => {
   if (!deferredPrompt) return;
   deferredPrompt.prompt();
   await deferredPrompt.userChoice;
   deferredPrompt = null;
-  installBtn.classList.add('hidden');
+  installBtn?.classList.add('hidden');
 });
 
-// ===== Storage helpers (localStorage) =====
+// ===== Keys & Storage helpers =====
 const KEYS = {
   SCANS: 'nfc_scans_v1',
-  SETTINGS: 'nfc_settings_v1'
+  SETTINGS: 'nfc_settings_v1',
+  NAMES: 'nfc_names_v1'
 };
 
 function loadScans() {
@@ -44,25 +44,8 @@ function loadSettings() {
   } catch { return defaults; }
 }
 function saveSettings(obj) { localStorage.setItem(KEYS.SETTINGS, JSON.stringify(obj)); }
-// ---- UID normalization & display formatting ----
-function normalizeUid(str) {
-  // Remove any separators and uppercase the hex so the ID is consistent
-  return String(str).replace(/[^0-9a-fA-F]/g, '').toUpperCase();
-}
-function formatUid(uid, sep = ':') {
-  // Show as XX:XX:XX... so it's easier to read if a tag has no name yet
-  const pairs = uid.match(/.{1,2}/g);
-  return pairs ? pairs.join(sep) : uid;
-}
-
 
 // ---- Tag Names (UID -> Friendly Name) ----
-const KEYS = {
-  SCANS: 'nfc_scans_v1',
-  SETTINGS: 'nfc_settings_v1',
-  NAMES: 'nfc_names_v1'    // <--- add this key if it's not there yet
-};
-
 function loadNames() {
   try { return JSON.parse(localStorage.getItem(KEYS.NAMES) || '{}'); } catch { return {}; }
 }
@@ -73,6 +56,16 @@ function setName(uid, name) {
   if (name && name.trim()) map[uid] = name.trim();
   else delete map[uid];
   saveNames(map);
+}
+
+// ---- UID normalization & formatting ----
+function normalizeUid(str) {
+  // Remove separators & uppercase to keep consistency
+  return String(str).replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+}
+function formatUid(uid, sep = ':') {
+  const pairs = uid.match(/.{1,2}/g);
+  return pairs ? pairs.join(sep) : uid;
 }
 
 // ===== Date helpers =====
@@ -92,7 +85,7 @@ function isToday(ts) {
   return d >= start && d < end;
 }
 
-// ===== UI wiring =====
+// ===== UI references =====
 const scanBtn = document.getElementById('scanBtn');
 const exportBtn = document.getElementById('exportBtn');
 const shareBtn = document.getElementById('shareBtn');
@@ -108,16 +101,23 @@ const saveSettingsBtn = document.getElementById('saveSettingsBtn');
 const showMissingBtn = document.getElementById('showMissingBtn');
 const missingEl = document.getElementById('missing');
 
-// Load settings to form
+// Tag Directory elements
+const nameUidEl = document.getElementById('nameUid');
+const nameInputEl = document.getElementById('nameInput');
+const saveNameBtn = document.getElementById('saveNameBtn');
+const nameListEl = document.getElementById('nameList');
+
+let lastScannedUid = ''; // used to prefill rename panel
+
+// ===== Init settings to form =====
 (function initSettings() {
   const s = loadSettings();
-  emailToEl.value = s.emailTo;
-  sendTimeEl.value = s.sendTime || '07:00';
-  expectedTagsEl.value = (s.expectedTags || []).join(', ');
+  emailToEl && (emailToEl.value = s.emailTo);
+  sendTimeEl && (sendTimeEl.value = s.sendTime || '07:00');
+  expectedTagsEl && (expectedTagsEl.value = (s.expectedTags || []).join(', '));
 })();
 
-// Render today list
-
+// ===== Render functions =====
 function renderToday() {
   const scans = loadScans().filter(s => isToday(s.ts));
   scanList.innerHTML = '';
@@ -125,21 +125,19 @@ function renderToday() {
   for (const s of scans.sort((a, b) => a.ts - b.ts)) {
     const li = document.createElement('li');
     const dt = new Date(s.ts);
-
     const name = getName(s.tagId);
     const uidLabel = formatUid(s.tagId);
     const line1 = name ? `<strong>${name}</strong>` : `<strong>Unlabeled tag</strong>`;
     const line2 = `<small class="muted">${uidLabel} — ${dt.toLocaleDateString()} ${dt.toLocaleTimeString()}</small>`;
-
     li.innerHTML = `${line1}<br>${line2}`;
     li.dataset.uid = s.tagId;
     li.title = 'Tap to rename this tag';
 
-    // Tap to rename
+    // Tap to rename via prompt (secondary path)
     li.addEventListener('click', () => {
       const current = getName(s.tagId);
       const nameNew = prompt(`Name for ${formatUid(s.tagId)}`, current || '');
-      if (nameNew !== null) { setName(s.tagId, nameNew); renderToday(); }
+      if (nameNew !== null) { setName(s.tagId, nameNew); renderToday(); renderNamesList(); }
     });
 
     scanList.appendChild(li);
@@ -147,6 +145,61 @@ function renderToday() {
 
   todayStats.textContent = scans.length ? `${scans.length} scan(s) today` : 'No scans yet today.';
 }
+
+function renderNamesList() {
+  const map = loadNames();
+  const entries = Object.entries(map).sort((a, b) => a[1].localeCompare(b[1]));
+  if (!entries.length) {
+    nameListEl.innerHTML = '<p class="muted">No saved names yet.</p>';
+    return;
+  }
+
+  const html = [`<table style="width:100%; border-collapse: collapse;">
+    <thead>
+      <tr>
+        <th style="text-align:left; padding:6px; border-bottom:1px solid #e5e7eb;">Name</th>
+        <th style="text-align:left; padding:6px; border-bottom:1px solid #e5e7eb;">UID</th>
+        <th style="padding:6px; border-bottom:1px solid #e5e7eb;"></th>
+      </tr>
+    </thead>
+    <tbody>`];
+
+  for (const [uid, name] of entries) {
+    html.push(`<tr>
+      <td style="padding:6px;"><strong>${name}</strong></td>
+      <td style="padding:6px;"><small class="muted">${formatUid(uid)}</small></td>
+      <td style="padding:6px; text-align:right;">
+        <button class="secondary" data-edit="${uid}">Edit</button>
+        <button class="danger" data-del="${uid}">Delete</button>
+      </td>
+    </tr>`);
+  }
+  html.push('</tbody></table>');
+  nameListEl.innerHTML = html.join('');
+
+  // Wire edit/delete buttons
+  nameListEl.querySelectorAll('button[data-edit]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-edit');
+      const current = getName(uid);
+      const nameNew = prompt(`Rename ${formatUid(uid)}`, current || '');
+      if (nameNew !== null) { setName(uid, nameNew); renderNamesList(); renderToday(); }
+    });
+  });
+  nameListEl.querySelectorAll('button[data-del]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-del');
+      if (confirm(`Delete name for ${formatUid(uid)}?`)) {
+        setName(uid, '');
+        renderNamesList();
+        renderToday();
+      }
+    });
+  });
+}
+
+renderToday();
+renderNamesList();
 
 // ===== NFC scan =====
 async function startScan() {
@@ -159,43 +212,56 @@ async function startScan() {
     const ndef = new NDEFReader();
     await ndef.scan(); // prompts for NFC permission on first use
     ndef.onreadingerror = () => nfcStatus.textContent = 'Could not read NFC tag. Try another?';
-    
-ndef.onreading = (event) => {
-  const raw = event.serialNumber || '(no-serial)';
-  const uid = normalizeUid(raw);
+    ndef.onreading = (event) => {
+      const raw = event.serialNumber || '(no-serial)';
+      const uid = normalizeUid(raw);
 
-  const ts = Date.now();
-  addScan({ tagId: uid, ts });  // keep property name tagId to avoid other changes
+      const ts = Date.now();
+      addScan({ tagId: uid, ts });
+      lastScannedUid = uid;
 
-  // If first time we see this tag, ask for a friendly name
-  if (!getName(uid)) {
-    const suggested = formatUid(uid); // helps user recognize the pattern
-    const name = prompt(`Give a name for this tag (${suggested})`, '');
-    if (name !== null) setName(uid, name);
+      // Prefill rename panel with last scanned UID
+      if (nameUidEl) nameUidEl.value = uid;
+      renderToday();
+
+      const label = getName(uid) || formatUid(uid);
+      nfcStatus.textContent = `Scanned: ${label}`;
+      // Focus the name input the first time (no saved name yet)
+      if (!getName(uid) && nameInputEl) nameInputEl.focus();
+    };
+    nfcStatus.textContent = 'Scanning… tap a tag.';
+  } catch (err) {
+    nfcStatus.textContent = `NFC error: ${err.message || err}`;
   }
+}
+scanBtn?.addEventListener('click', startScan);
 
+// ===== Save name from the panel =====
+saveNameBtn?.addEventListener('click', () => {
+  const uidRaw = nameUidEl?.value || '';
+  const uid = normalizeUid(uidRaw);
+  const friendly = (nameInputEl?.value || '').trim();
+  if (!uid) { alert('Enter a valid UID.'); return; }
+  if (!friendly) { alert('Enter a friendly name.'); return; }
+  setName(uid, friendly);
+  renderNamesList();
   renderToday();
-  nfcStatus.textContent = `Scanned: ${getName(uid) || formatUid(uid)}`;
-};
-
+  nfcStatus.textContent = `Saved name for ${formatUid(uid)} → “${friendly}”`;
+  // Clear the name box but keep the UID
+  if (nameInputEl) nameInputEl.value = '';
+});
 
 // ===== CSV export & share =====
 function scansToCSV(scans) {
-  const header = ['Tag ID', 'Name', 'Date', 'Time', 'ISO Timestamp']; // added Name
+  const header = ['Tag ID', 'Name', 'Date', 'Time', 'ISO Timestamp'];
   const rows = scans.map(s => {
     const d = new Date(s.ts);
-    return [
-      s.tagId,
-      getName(s.tagId) || '',
-      d.toLocaleDateString(),
-      d.toLocaleTimeString(),
-      toLocalISO(d).replace('T', ' ')
-    ];
+    const iso = toLocalISO(d).replace('T', ' ');
+    return [s.tagId, getName(s.tagId) || '', d.toLocaleDateString(), d.toLocaleTimeString(), iso];
   });
   const lines = [header, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
   return lines.join('\r\n');
 }
-
 
 function getTodayCSV() {
   const scans = loadScans().filter(s => isToday(s.ts));
@@ -217,42 +283,22 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(a.href);
 }
 
-exportBtn.addEventListener('click', () => {
+exportBtn?.addEventListener('click', () => {
   const { blob, filename, count } = getTodayCSV();
   if (!count) { alert('No scans today to export.'); return; }
   downloadBlob(blob, filename);
 });
 
-shareBtn.addEventListener('click', async () => {
+shareBtn?.addEventListener('click', async () => {
   const { blob, filename, count } = getTodayCSV();
   if (!count) { alert('No scans today to share.'); return; }
   const file = new File([blob], filename, { type: 'text/csv' });
   const shareData = { files: [file], title: 'NFC Scans', text: `NFC scans for ${filename.replace('.csv','')}` };
 
   if (navigator.canShare?.(shareData)) {
-    try {
-      await navigator.share(shareData); // Android share sheet (Gmail, WhatsApp, etc.)
-    } catch (e) {
-      console.warn('Share cancelled or failed', e);
-    }
+    try { await navigator.share(shareData); }
+    catch (e) { console.warn('Share cancelled or failed', e); }
   } else {
-    function scansToCSV(scans) {
-  const header = ['Tag ID', 'Name', 'Date', 'Time', 'ISO Timestamp']; // added Name
-  const rows = scans.map(s => {
-    const d = new Date(s.ts);
-    return [
-      s.tagId,
-      getName(s.tagId) || '',
-      d.toLocaleDateString(),
-      d.toLocaleTimeString(),
-      toLocalISO(d).replace('T', ' ')
-    ];
-  });
-  const lines = [header, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
-  return lines.join('\r\n');
-}
-
-    // Fallback: download + mailto
     downloadBlob(blob, filename);
     const s = loadSettings();
     const body = encodeURIComponent(`Attached: ${filename}\n\n(If attachment didn't auto-attach, find it in Downloads.)`);
@@ -261,7 +307,7 @@ shareBtn.addEventListener('click', async () => {
 });
 
 // ===== Clear today's scans =====
-clearTodayBtn.addEventListener('click', () => {
+clearTodayBtn?.addEventListener('click', () => {
   if (!confirm('Clear today’s scans?')) return;
   const scans = loadScans().filter(s => !isToday(s.ts));
   saveScans(scans);
@@ -269,17 +315,17 @@ clearTodayBtn.addEventListener('click', () => {
 });
 
 // ===== Save settings & missing =====
-saveSettingsBtn.addEventListener('click', () => {
-  const expected = expectedTagsEl.value.split(',').map(s => s.trim()).filter(Boolean);
-  saveSettings({ emailTo: emailToEl.value.trim(), sendTime: sendTimeEl.value, expectedTags: expected });
+saveSettingsBtn?.addEventListener('click', () => {
+  const expected = (expectedTagsEl?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+  saveSettings({ emailTo: (emailToEl?.value || '').trim(), sendTime: sendTimeEl?.value || '07:00', expectedTags: expected });
   alert('Settings saved.');
 });
 
-showMissingBtn.addEventListener('click', () => {
+showMissingBtn?.addEventListener('click', () => {
   const s = loadSettings();
   const todays = new Set(loadScans().filter(x => isToday(x.ts)).map(x => x.tagId));
   const missing = (s.expectedTags || []).filter(id => !todays.has(id));
-  missingEl.textContent = (s.expectedTags.length === 0)
+  missingEl.textContent = (s.expectedTags?.length || 0) === 0
     ? 'No expected tags configured.'
     : (missing.length ? `Missing today: ${missing.join(', ')}` : 'All expected tags scanned today. ✅');
 });
@@ -295,7 +341,7 @@ showMissingBtn.addEventListener('click', () => {
   if (delta > 0 && delta < 30 * 60 * 1000) {
     setTimeout(() => {
       if (loadScans().some(isToday)) {
-        if (confirm('Time to share today’s NFC scans. Open the share dialog now?')) shareBtn.click();
+        if (confirm('Time to share today’s NFC scans. Open the share dialog now?')) shareBtn?.click();
       } else {
         alert('Reminder: no scans yet today.');
       }
