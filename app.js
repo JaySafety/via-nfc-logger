@@ -44,11 +44,23 @@ function loadSettings() {
   } catch { return defaults; }
 }
 function saveSettings(obj) { localStorage.setItem(KEYS.SETTINGS, JSON.stringify(obj)); }
-// --- Tag Names (UID -> Friendly Name) ---
+// ---- UID normalization & display formatting ----
+function normalizeUid(str) {
+  // Remove any separators and uppercase the hex so the ID is consistent
+  return String(str).replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+}
+function formatUid(uid, sep = ':') {
+  // Show as XX:XX:XX... so it's easier to read if a tag has no name yet
+  const pairs = uid.match(/.{1,2}/g);
+  return pairs ? pairs.join(sep) : uid;
+}
+
+
+// ---- Tag Names (UID -> Friendly Name) ----
 const KEYS = {
   SCANS: 'nfc_scans_v1',
   SETTINGS: 'nfc_settings_v1',
-  NAMES: 'nfc_names_v1'           // <--- add this key
+  NAMES: 'nfc_names_v1'    // <--- add this key if it's not there yet
 };
 
 function loadNames() {
@@ -58,7 +70,8 @@ function saveNames(map) { localStorage.setItem(KEYS.NAMES, JSON.stringify(map));
 function getName(uid) { return loadNames()[uid] || ''; }
 function setName(uid, name) {
   const map = loadNames();
-  if (name) map[uid] = name; else delete map[uid];
+  if (name && name.trim()) map[uid] = name.trim();
+  else delete map[uid];
   saveNames(map);
 }
 
@@ -104,32 +117,36 @@ const missingEl = document.getElementById('missing');
 })();
 
 // Render today list
+
 function renderToday() {
   const scans = loadScans().filter(s => isToday(s.ts));
   scanList.innerHTML = '';
+
   for (const s of scans.sort((a, b) => a.ts - b.ts)) {
     const li = document.createElement('li');
     const dt = new Date(s.ts);
-    const date = dt.toLocaleDateString();
-    const time = dt.toLocaleTimeString();
 
-    const friendly = getName(s.tagId);
-    const label = friendly ? `${friendly} (${s.tagId})` : s.tagId; // show both
+    const name = getName(s.tagId);
+    const uidLabel = formatUid(s.tagId);
+    const line1 = name ? `<strong>${name}</strong>` : `<strong>Unlabeled tag</strong>`;
+    const line2 = `<small class="muted">${uidLabel} — ${dt.toLocaleDateString()} ${dt.toLocaleTimeString()}</small>`;
 
-    li.textContent = `${label} — ${date} ${time}`;
+    li.innerHTML = `${line1}<br>${line2}`;
     li.dataset.uid = s.tagId;
     li.title = 'Tap to rename this tag';
+
+    // Tap to rename
     li.addEventListener('click', () => {
       const current = getName(s.tagId);
-      const name = prompt(`Name for ${s.tagId}`, current || '');
-      if (name !== null) { setName(s.tagId, name.trim()); renderToday(); }
+      const nameNew = prompt(`Name for ${formatUid(s.tagId)}`, current || '');
+      if (nameNew !== null) { setName(s.tagId, nameNew); renderToday(); }
     });
 
     scanList.appendChild(li);
   }
+
   todayStats.textContent = scans.length ? `${scans.length} scan(s) today` : 'No scans yet today.';
 }
-
 
 // ===== NFC scan =====
 async function startScan() {
@@ -142,33 +159,43 @@ async function startScan() {
     const ndef = new NDEFReader();
     await ndef.scan(); // prompts for NFC permission on first use
     ndef.onreadingerror = () => nfcStatus.textContent = 'Could not read NFC tag. Try another?';
-    ndef.onreading = (event) => {
-      const tagId = event.serialNumber || '(no-serial)';
-      const ts = Date.now();
-      addScan({ tagId, ts });
-      renderToday();
-      nfcStatus.textContent = `Scanned: ${tagId}`;
-    };
-    nfcStatus.textContent = 'Scanning… tap a tag.';
-  } catch (err) {
-    nfcStatus.textContent = `NFC error: ${err.message || err}`;
+    
+ndef.onreading = (event) => {
+  const raw = event.serialNumber || '(no-serial)';
+  const uid = normalizeUid(raw);
+
+  const ts = Date.now();
+  addScan({ tagId: uid, ts });  // keep property name tagId to avoid other changes
+
+  // If first time we see this tag, ask for a friendly name
+  if (!getName(uid)) {
+    const suggested = formatUid(uid); // helps user recognize the pattern
+    const name = prompt(`Give a name for this tag (${suggested})`, '');
+    if (name !== null) setName(uid, name);
   }
-}
-scanBtn.addEventListener('click', startScan);
+
+  renderToday();
+  nfcStatus.textContent = `Scanned: ${getName(uid) || formatUid(uid)}`;
+};
+
 
 // ===== CSV export & share =====
 function scansToCSV(scans) {
-  const header = ['Tag ID', 'Date', 'Time', 'ISO Timestamp'];
+  const header = ['Tag ID', 'Name', 'Date', 'Time', 'ISO Timestamp']; // added Name
   const rows = scans.map(s => {
     const d = new Date(s.ts);
-    const date = d.toLocaleDateString();
-    const time = d.toLocaleTimeString();
-    const iso = toLocalISO(d).replace('T', ' ');
-    return [s.tagId, date, time, iso];
+    return [
+      s.tagId,
+      getName(s.tagId) || '',
+      d.toLocaleDateString(),
+      d.toLocaleTimeString(),
+      toLocalISO(d).replace('T', ' ')
+    ];
   });
   const lines = [header, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
   return lines.join('\r\n');
 }
+
 
 function getTodayCSV() {
   const scans = loadScans().filter(s => isToday(s.ts));
