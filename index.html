@@ -21,6 +21,30 @@
     </div>
     <button id="installBtn" class="secondary hidden">Install</button>
   </header>
+<!-- Tag Directory (Names) -->
+    <section class="card">
+      <h2>Tag Directory (Names)</h2>
+
+      <div class="row" style="gap:12px; align-items:flex-end; flex-wrap:wrap;">
+        <div style="flex:1; min-width:240px;">
+          <label>Last scanned UID
+            <input id="nameUid" type="text" placeholder="UID (e.g., 9DE1C6B5)" />
+          </label>
+        </div>
+        <div style="flex:2; min-width:260px;">
+          <label>Friendly name
+            <input id="nameInput" type="text" placeholder="e.g., Warehouse Back Exit" />
+          </label>
+        </div>
+        <button id="saveNameBtn" class="primary">Save name</button>
+      </div>
+
+      <p class="muted" style="margin-top:8px">
+        Tip: Scan a tag, the <em>Last scanned UID</em> fills automatically; then enter a name and click <strong>Save name</strong>.
+      </p>
+
+      <div id="nameList" style="margin-top:8px"></div>
+    </section>
 
   <main>
     <section class="card">
